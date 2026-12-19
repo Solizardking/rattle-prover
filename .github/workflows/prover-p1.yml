@@ -1,0 +1,70 @@
+name: prover-p1
+
+# P1 CI: build the AnTT checker from the pinned goal-source repo, run
+# the harness self-tests (real pass/fail), and produce the checker-only
+# report. Nothing in this job claims a proof: the first-party goals are
+# reported not-yet-checked, and steps that cannot pass yet (native
+# crate re-check, mathlib library check) surface as notices.
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Goal-source pin: Solizardking/rattle-clawd @ this commit supplies
+  # the antt/ toolchain source and the goal sources. Keep in step with
+  # eval/eval-manifest.v1.json.
+  RATTLE_CLAWD_PIN: 44018454c3e351bd27e96b4eea12d86e28221228
+
+jobs:
+  checker:
+    name: antt toolchain + harness report
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out rattle-prover
+        uses: actions/checkout@v4
+
+      - name: Check out the pinned goal-source repo (antt source + goals)
+        uses: actions/checkout@v4
+        with:
+          repository: Solizardking/rattle-clawd
+          ref: ${{ env.RATTLE_CLAWD_PIN }}
+          path: rattle-clawd
+
+      - name: Cache cargo and the antt build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rattle-clawd/antt/target
+          key: antt-${{ env.RATTLE_CLAWD_PIN }}-${{ hashFiles('rattle-clawd/antt/rust-toolchain.toml', 'rattle-clawd/antt/Cargo.lock') }}
+          restore-keys: |
+            antt-${{ env.RATTLE_CLAWD_PIN }}-
+
+      - name: Install the pinned Rust toolchain (from rust-toolchain.toml)
+        working-directory: rattle-clawd/antt
+        run: rustup show
+
+      - name: Build antt and antt-core
+        working-directory: rattle-clawd/antt
+        run: cargo build --release -p antt -p antt-core
+
+      - name: Checker smoke (version + report)
+        run: |
+          rattle-clawd/antt/target/release/antt --version
+          rattle-clawd/antt/target/release/antt report
+
+      - name: Harness self-tests (pass/fail)
+        run: python3 -m harness selftest
+
+      - name: Checker-only report (goals listed; none claimed checked)
+        run: |
+          python3 -m harness ci-report \
+            --manifest eval/eval-manifest.v1.json \
+            --antt "$GITHUB_WORKSPACE/rattle-clawd/antt/target/release/antt" \
+            --rattle-clawd rattle-clawd
