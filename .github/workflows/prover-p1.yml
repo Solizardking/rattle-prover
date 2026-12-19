@@ -5,6 +5,9 @@ name: prover-p1
 # report. Nothing in this job claims a proof: the first-party goals are
 # reported not-yet-checked, and steps that cannot pass yet (native
 # crate re-check, mathlib library check) surface as notices.
+#
+# The second job (`gate`) is the P1 regression gate + freeze
+# inventory; it runs only on workflow_dispatch.
 
 on:
   pull_request:
@@ -77,3 +80,94 @@ jobs:
             --manifest eval/eval-manifest.v1.json \
             --antt "$GITHUB_WORKSPACE/rattle-clawd/antt/target/release/antt" \
             --rattle-clawd rattle-clawd
+
+  # The P1 regression gate + freeze inventory. Dispatch-only: the
+  # mathlib library check is a long runner task, not a PR check. (It
+  # lives in this file rather than its own workflow because
+  # workflow_dispatch requires the workflow to exist on the default
+  # branch; a dispatch at a branch ref runs that branch's copy.)
+  gate:
+    name: freeze inventory + regression gates
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - name: Check out rattle-prover
+        uses: actions/checkout@v4
+
+      - name: Check out the pinned goal-source repo (antt source + goals)
+        uses: actions/checkout@v4
+        with:
+          repository: Solizardking/rattle-clawd
+          ref: ${{ env.RATTLE_CLAWD_PIN }}
+          path: rattle-clawd
+
+      - name: Cache cargo and the antt build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rattle-clawd/antt/target
+          key: antt-${{ env.RATTLE_CLAWD_PIN }}-${{ hashFiles('rattle-clawd/antt/rust-toolchain.toml', 'rattle-clawd/antt/Cargo.lock') }}
+          restore-keys: |
+            antt-${{ env.RATTLE_CLAWD_PIN }}-
+
+      - name: Install the pinned Rust toolchain (from rust-toolchain.toml)
+        working-directory: rattle-clawd/antt
+        run: rustup show
+
+      - name: Build antt and antt-core
+        working-directory: rattle-clawd/antt
+        run: cargo build --release -p antt -p antt-core
+
+      - name: Checker smoke (version + report)
+        run: |
+          ANTT=rattle-clawd/antt/target/release/antt
+          "$ANTT" --version
+          REPORT_TARGET=$(find rattle-clawd/antt/fixtures/surface/report -name '*.antt' | sort | head -n 1)
+          echo "report target: $REPORT_TARGET"
+          "$ANTT" report "$REPORT_TARGET" > /tmp/antt-report.json
+          head -c 600 /tmp/antt-report.json
+          echo
+
+      - name: Harness self-tests (pass/fail)
+        run: python3 -m harness selftest
+
+      - name: Freeze inventory (list the pinned trees)
+        run: |
+          python3 -m harness freeze-inventory \
+            --rattle-clawd rattle-clawd \
+            --out freeze-values.json
+
+      - name: Upload freeze values
+        uses: actions/upload-artifact@v4
+        with:
+          name: freeze-values
+          path: freeze-values.json
+
+      - name: Regression gate -- rattlesnake standalone re-check attempt
+        run: |
+          python3 -m harness ci-report \
+            --manifest eval/eval-manifest.v1.json \
+            --antt "$GITHUB_WORKSPACE/rattle-clawd/antt/target/release/antt" \
+            --rattle-clawd rattle-clawd | tee gate-report.txt
+
+      - name: Upload gate report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate-report
+          path: gate-report.txt
+
+      - name: Regression gate -- mathlib library check
+        timeout-minutes: 150
+        run: |
+          bash rattle-clawd/antt/mathlib/tools/run.sh library - /tmp/mathlib-work 2>&1 | tee mathlib-library.log
+
+      - name: Upload mathlib library log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mathlib-library-log
+          path: mathlib-library.log
