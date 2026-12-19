@@ -1,4 +1,5 @@
-"""Command line: listing, self-test, and the checker-only CI report.
+"""Command line: listing, self-test, the checker-only CI report, and
+the runner-side freeze inventory.
 
 The CI report is deliberately honest about what P1 can and cannot do:
 it lists the extracted goals, verifies extraction fidelity against a
@@ -16,6 +17,7 @@ from pathlib import Path
 
 from .checker import Checker, CheckOutcome
 from .goals import Manifest, check_extraction_fidelity
+from .inventory import build_inventory
 from .selftest import run_all as run_selftest
 
 NOT_CHECKED_REASON = (
@@ -99,6 +101,23 @@ def cmd_ci_report(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_freeze_inventory(args: argparse.Namespace) -> int:
+    import json
+
+    inventory = build_inventory(Path(args.rattle_clawd))
+    out = Path(args.out)
+    out.write_text(json.dumps(inventory, indent=2, sort_keys=True) + "\n")
+    accept = inventory["fixtures_surface_accept"]
+    mathlib = inventory["mathlib"]
+    print(f"fixtures surface/accept: {accept['file_count']} files, "
+          f"{accept['total_bytes']} bytes")
+    print(f"mathlib src: {mathlib['file_count']} files, "
+          f"{mathlib['total_bytes']} bytes, "
+          f"{len(mathlib['areas'])} areas")
+    print(f"inventory written to {out}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="harness", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -115,6 +134,15 @@ def main(argv: list[str] | None = None) -> int:
     p_ci.add_argument("--antt", help="path to the antt binary")
     p_ci.add_argument("--rattle-clawd", help="path to a goal-source checkout at the manifest pin")
     p_ci.set_defaults(func=cmd_ci_report)
+
+    p_inv = sub.add_parser(
+        "freeze-inventory",
+        help="list the pinned trees and emit the P1 freeze values (JSON)",
+    )
+    p_inv.add_argument("--rattle-clawd", required=True,
+                       help="path to a goal-source checkout at the manifest pin")
+    p_inv.add_argument("--out", required=True, help="where to write the JSON")
+    p_inv.set_defaults(func=cmd_freeze_inventory)
 
     args = parser.parse_args(argv)
     return args.func(args)

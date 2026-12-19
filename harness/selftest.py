@@ -12,6 +12,7 @@ from pathlib import Path
 
 from .checker import AxiomAudit, CheckOutcome, CheckResult, Verdict
 from .config import Budgets
+from .inventory import inventory_tree, select_sample
 from .goals import Goal, extract_ensures, find_holes, is_stub_proof
 from .policy import check_proposal
 from .receipts import build_receipt, receipt_filename, write_receipt
@@ -126,9 +127,31 @@ def test_budgets_and_receipt() -> None:
         json.loads(written.read_text(encoding="utf-8"))
 
 
+def test_inventory() -> None:
+    files = [
+        {"path": f"area/F{i}.antt", "size": i, "sha256": f"{i:064x}"}
+        for i in range(10)
+    ]
+    sample = select_sample(files, "seed", 4)
+    assert len(sample) == 4
+    # Deterministic: same selection regardless of input order.
+    assert select_sample(list(reversed(files)), "seed", 4) == sample
+    # A different seed is a different draw (overwhelmingly likely).
+    assert select_sample(files, "other-seed", 4) != sample
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "sub").mkdir()
+        (root / "a.antt").write_text("x")
+        (root / "sub" / "b.antt").write_text("yy")
+        inv = inventory_tree(root, root)
+        assert inv["file_count"] == 2 and inv["total_bytes"] == 3
+        assert [f["path"] for f in inv["files"]] == ["a.antt", "sub/b.antt"]
+
+
 def run_all() -> int:
     test_extraction()
     test_policy_gate()
     test_budgets_and_receipt()
+    test_inventory()
     print("selftest: all tests passed")
     return 0

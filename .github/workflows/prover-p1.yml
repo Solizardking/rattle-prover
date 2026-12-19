@@ -56,8 +56,17 @@ jobs:
 
       - name: Checker smoke (version + report)
         run: |
-          rattle-clawd/antt/target/release/antt --version
-          rattle-clawd/antt/target/release/antt report
+          ANTT=rattle-clawd/antt/target/release/antt
+          "$ANTT" --version
+          # `antt report` takes one FILE or DIR (a bare call is a wrong
+          # call, exit 2 -- that is what failed this step in run
+          # 50503489140). Report on the first surface report fixture,
+          # the inputs the report goldens are generated from.
+          REPORT_TARGET=$(find rattle-clawd/antt/fixtures/surface/report -name '*.antt' | sort | head -n 1)
+          echo "report target: $REPORT_TARGET"
+          "$ANTT" report "$REPORT_TARGET" > /tmp/antt-report.json
+          head -c 600 /tmp/antt-report.json
+          echo
 
       - name: Harness self-tests (pass/fail)
         run: python3 -m harness selftest
