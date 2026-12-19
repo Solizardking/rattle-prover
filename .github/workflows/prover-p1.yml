@@ -63,13 +63,22 @@ jobs:
           "$ANTT" --version
           # `antt report` takes one FILE or DIR (a bare call is a wrong
           # call, exit 2 -- that is what failed this step in run
-          # 50503489140). Report on the first surface report fixture,
-          # the inputs the report goldens are generated from.
+          # 50503489140). Its exit status is the report's verdict:
+          # 0 accepted, 1 refused (rejected:user), 2 wrong call,
+          # 3 could-not-tell. The surface report fixtures exist to pin
+          # reports of files WITH holes and probes, so a refusal
+          # verdict (exit 1, JSON report produced) is the checker's
+          # honest answer, not a smoke failure; the smoke fails only
+          # when no verdict comes back (exit 2/3 or unparseable JSON).
           REPORT_TARGET=$(find rattle-clawd/antt/fixtures/surface/report -name '*.antt' | sort | head -n 1)
           echo "report target: $REPORT_TARGET"
+          set +e
           "$ANTT" report "$REPORT_TARGET" > /tmp/antt-report.json
-          head -c 600 /tmp/antt-report.json
-          echo
+          REPORT_CODE=$?
+          set -e
+          echo "antt report exit: $REPORT_CODE"
+          python3 -c "import json; d = json.load(open('/tmp/antt-report.json')); print('report verdict:', d['verdict'])"
+          test "$REPORT_CODE" -ne 2 && test "$REPORT_CODE" -ne 3
 
       - name: Harness self-tests (pass/fail)
         run: python3 -m harness selftest
@@ -125,11 +134,24 @@ jobs:
         run: |
           ANTT=rattle-clawd/antt/target/release/antt
           "$ANTT" --version
+          # `antt report` takes one FILE or DIR (a bare call is a wrong
+          # call, exit 2 -- that is what failed this step in run
+          # 50503489140). Its exit status is the report's verdict:
+          # 0 accepted, 1 refused (rejected:user), 2 wrong call,
+          # 3 could-not-tell. The surface report fixtures exist to pin
+          # reports of files WITH holes and probes, so a refusal
+          # verdict (exit 1, JSON report produced) is the checker's
+          # honest answer, not a smoke failure; the smoke fails only
+          # when no verdict comes back (exit 2/3 or unparseable JSON).
           REPORT_TARGET=$(find rattle-clawd/antt/fixtures/surface/report -name '*.antt' | sort | head -n 1)
           echo "report target: $REPORT_TARGET"
+          set +e
           "$ANTT" report "$REPORT_TARGET" > /tmp/antt-report.json
-          head -c 600 /tmp/antt-report.json
-          echo
+          REPORT_CODE=$?
+          set -e
+          echo "antt report exit: $REPORT_CODE"
+          python3 -c "import json; d = json.load(open('/tmp/antt-report.json')); print('report verdict:', d['verdict'])"
+          test "$REPORT_CODE" -ne 2 && test "$REPORT_CODE" -ne 3
 
       - name: Harness self-tests (pass/fail)
         run: python3 -m harness selftest
